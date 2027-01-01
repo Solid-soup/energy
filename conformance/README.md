@@ -41,7 +41,10 @@ Extra keys are ignored; the checker compares fields in `COMPARED` and optional
 fields when the fixture specifies them. Expected fields must be present, including
 an explicit JSON `null` where required. JSON booleans are not numbers. The results
 mapping and each reported answer must be JSON objects. A case with no result is a
-**failure**, not a skip.
+**failure**, not a skip. Results must be unambiguous UTF-8 JSON: duplicate
+object member names, nonfinite numbers (including overflowing decimals), and
+invalid syntax are rejected before comparison, even in otherwise ignored
+diagnostic fields.
 
 ## Running
 
