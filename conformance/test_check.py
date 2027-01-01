@@ -1,6 +1,10 @@
 """Checker regression tests; expected answers are a synthetic positive control."""
 import copy
+import json
 import pathlib
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from check import check, load_fixtures
@@ -52,6 +56,42 @@ class CheckTests(unittest.TestCase):
         for value in ([], 0, "text", True, None):
             with self.subTest(value=value):
                 self.assertTrue(check(self.cases, value))
+
+
+    def test_cli_rejects_ambiguous_or_nonfinite_json(self):
+        valid = json.dumps(self.results)
+        cid = "advice/client-instrument-FORBIDDEN"
+        bad = {
+            "duplicate-case": '{"' + cid + '":{"constructible":true},' + valid[1:],
+            "duplicate-field": valid.replace(
+                '"constructible": false', '"constructible": true, "constructible": false', 1),
+            "duplicate-wrapper": '{"results":' + valid + ',"results":' + valid + '}',
+            "NaN": valid[:-1] + ', "diagnostic": NaN}',
+            "Infinity": valid[:-1] + ', "diagnostic": Infinity}',
+            "overflow": valid[:-1] + ', "diagnostic": 1e999}',
+            "syntax": valid[:-1],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "results.json"
+            for name, payload in bad.items():
+                with self.subTest(name=name):
+                    path.write_text(payload, encoding="utf-8")
+                    run = subprocess.run(
+                        [sys.executable, str(ROOT.parent / "conformance/check.py"),
+                         "--fixtures", str(ROOT), "--results", str(path)],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(run.returncode, 1)
+                    self.assertIn("CONFORMANCE FAILED", run.stdout)
+                    self.assertNotIn("Traceback", run.stderr)
+            for payload in (valid, '{"results":' + valid + ',"diagnostic":1.5}'):
+                path.write_text(payload, encoding="utf-8")
+                run = subprocess.run(
+                    [sys.executable, str(ROOT.parent / "conformance/check.py"),
+                     "--fixtures", str(ROOT), "--results", str(path)],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(run.returncode, 0)
 
 
 if __name__ == "__main__":
