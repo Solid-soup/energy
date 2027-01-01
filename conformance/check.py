@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import pathlib
 import sys
 from typing import Any, Dict, List, Tuple
@@ -86,6 +87,26 @@ def check(cases: List[Dict[str, Any]], results: Any) -> List[str]:
     return failures
 
 
+def _unique_object(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    obj: Dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate JSON object member")
+        obj[key] = value
+    return obj
+
+
+def _finite_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("nonfinite JSON number")
+    return number
+
+
+def _reject_constant(_value: str) -> Any:
+    raise ValueError("invalid JSON numeric constant")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--results", required=True)
@@ -94,7 +115,16 @@ def main() -> int:
     args = ap.parse_args()
 
     cases = load_fixtures(pathlib.Path(args.fixtures))
-    results = json.loads(pathlib.Path(args.results).read_text())
+    try:
+        results = json.loads(
+            pathlib.Path(args.results).read_text(encoding="utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_float=_finite_float,
+            parse_constant=_reject_constant,
+        )
+    except (ValueError, RecursionError, OSError):
+        print(f"CONFORMANCE FAILED — {args.name}: invalid or unreadable results JSON")
+        return 1
     if isinstance(results, dict) and "results" in results:
         results = results["results"]
 
