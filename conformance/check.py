@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import pathlib
 import sys
 from typing import Any, Dict, List, Tuple
@@ -51,7 +52,9 @@ def load_fixtures(root: pathlib.Path) -> List[Dict[str, Any]]:
     return cases
 
 
-def check(cases: List[Dict[str, Any]], results: Dict[str, Any]) -> List[str]:
+def check(cases: List[Dict[str, Any]], results: Any) -> List[str]:
+    if not isinstance(results, dict):
+        return ["results must be a JSON object mapping case IDs to answers"]
     failures: List[str] = []
     for case in cases:
         cid = case["case_id"]
@@ -64,17 +67,44 @@ def check(cases: List[Dict[str, Any]], results: Dict[str, Any]) -> List[str]:
                 f"answer is a failure, not a skip — otherwise omitting the "
                 f"forbidden-advice case would pass conformance.")
             continue
+        if not isinstance(got, dict):
+            failures.append(f"{cid}: RESULT MUST BE A JSON OBJECT")
+            continue
         keys = list(COMPARED[kind])
         keys += [k for k in OPTIONAL.get(kind, ()) if k in expected]
         for key in keys:
             if key not in expected:
                 continue
-            want, have = expected[key], got.get(key)
-            if want != have:
+            if key not in got:
+                failures.append(f"{cid}: {key} MISSING (expected {expected[key]!r})")
+                continue
+            want, have = expected[key], got[key]
+            # JSON booleans are distinct from numbers; null is an explicit value.
+            if type(want) is not type(have) or want != have:
                 failures.append(
                     f"{cid}: {key} expected {want!r}, got {have!r}"
                     + (f"  ({case['note']})" if "note" in case else ""))
     return failures
+
+
+def _unique_object(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    obj: Dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate JSON object member")
+        obj[key] = value
+    return obj
+
+
+def _finite_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("nonfinite JSON number")
+    return number
+
+
+def _reject_constant(_value: str) -> Any:
+    raise ValueError("invalid JSON numeric constant")
 
 
 def main() -> int:
@@ -85,14 +115,23 @@ def main() -> int:
     args = ap.parse_args()
 
     cases = load_fixtures(pathlib.Path(args.fixtures))
-    results = json.loads(pathlib.Path(args.results).read_text())
+    try:
+        results = json.loads(
+            pathlib.Path(args.results).read_text(encoding="utf-8"),
+            object_pairs_hook=_unique_object,
+            parse_float=_finite_float,
+            parse_constant=_reject_constant,
+        )
+    except (ValueError, RecursionError, OSError):
+        print(f"CONFORMANCE FAILED — {args.name}: invalid or unreadable results JSON")
+        return 1
     if isinstance(results, dict) and "results" in results:
         results = results["results"]
 
     failures = check(cases, results)
     if failures:
         print(f"CONFORMANCE FAILED — {args.name} disagrees with the contract "
-              f"on {len(failures)} of {len(cases)} cases:")
+              f"({len(failures)} discrepancy reports, {len(cases)} fixture cases):")
         for f in failures:
             print(f"  {f}")
         return 1
